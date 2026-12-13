@@ -111,9 +111,9 @@ final class InscriptionDocumentSteps
             [
                 'key' => 'soat',
                 'label' => 'SOAT',
-                'hint' => 'Toma una foto o adjunta el archivo del SOAT.',
+                'hint' => 'Toma una foto o adjunta el archivo del SOAT. Vamos a leer la vigencia.',
                 'type' => 'soat',
-                'analyze' => false,
+                'analyze' => true,
                 'camera' => true,
                 'icon' => 'soat',
                 'frame' => 'sheet',
@@ -125,9 +125,9 @@ final class InscriptionDocumentSteps
             [
                 'key' => 'tecnomecanica',
                 'label' => 'Tecnomecánica',
-                'hint' => 'Toma una foto o adjunta el archivo de la tecnomecánica.',
+                'hint' => 'Toma una foto o adjunta el archivo de la tecnomecánica. Vamos a leer la vigencia.',
                 'type' => 'tecnomecanica',
-                'analyze' => false,
+                'analyze' => true,
                 'camera' => true,
                 'icon' => 'tecnomecanica',
                 'frame' => 'sheet',
@@ -165,6 +165,19 @@ final class InscriptionDocumentSteps
     /**
      * @return array{key: string, label: string, hint: string, type: string|null, analyze: bool, camera: bool, icon: string, frame: string, group: string, group_label: string, side: string|null, validate: bool}|null
      */
+    public static function forTypeAndSide(string $type, ?string $side): ?array
+    {
+        $wanted = $side === 'front' || $side === 'back' ? $side : null;
+
+        foreach (self::all() as $step) {
+            if ($step['type'] === $type && $step['side'] === $wanted) {
+                return $step;
+            }
+        }
+
+        return null;
+    }
+
     public static function find(string $key): ?array
     {
         foreach (self::all() as $step) {

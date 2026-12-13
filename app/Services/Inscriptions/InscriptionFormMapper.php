@@ -306,28 +306,6 @@ final class InscriptionFormMapper
     }
 
     /**
-     * @param  array<string, mixed>  $extracted
-     * @return array<int, string>
-     */
-    public function warnings(array $extracted): array
-    {
-        $warnings = [];
-        $cedula = preg_replace('/\D+/', '', (string) ($extracted['document_number'] ?? '')) ?? '';
-        $license = preg_replace('/\D+/', '', (string) ($extracted['license_document_number'] ?? '')) ?? '';
-        $owner = preg_replace('/\D+/', '', (string) ($extracted['owner_document_number'] ?? '')) ?? '';
-
-        if ($cedula !== '' && $license !== '' && $cedula !== $license) {
-            $warnings[] = 'La identificación de la licencia no coincide con la cédula.';
-        }
-
-        if ($cedula !== '' && $owner !== '' && $cedula !== $owner) {
-            $warnings[] = 'La identificación del propietario en la tarjeta no coincide con la cédula.';
-        }
-
-        return $warnings;
-    }
-
-    /**
      * @param  array<string, mixed>|null  $draft
      */
     public function hasBasics(?array $draft): bool

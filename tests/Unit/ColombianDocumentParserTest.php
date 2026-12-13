@@ -27,6 +27,16 @@ class ColombianDocumentParserTest extends TestCase
         $this->assertSame('positivo', $data['rh']);
     }
 
+    public function test_it_reads_where_the_cedula_was_issued(): void
+    {
+        $data = (new ColombianDocumentParser)->parse(
+            'NUIP 1047475332 FECHA Y LUGAR DE EXPEDICION 15-MAR-2008 CARTAGENA REGISTRADOR NACIONAL',
+            'cedula'
+        );
+
+        $this->assertSame('CARTAGENA', $data['document_issued_in']);
+    }
+
     public function test_it_reads_dotted_cedula_numbers_and_spanish_months(): void
     {
         $parser = new ColombianDocumentParser;

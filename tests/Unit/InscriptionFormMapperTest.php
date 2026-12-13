@@ -99,18 +99,6 @@ class InscriptionFormMapperTest extends TestCase
         $this->assertSame('ABC12D', $form['motorcycle']['plate']);
     }
 
-    public function test_it_warns_when_license_or_owner_id_does_not_match_cedula(): void
-    {
-        $mapper = new InscriptionFormMapper;
-        $warnings = $mapper->warnings([
-            'document_number' => '1047475332',
-            'license_document_number' => '99999999',
-            'owner_document_number' => '11111111',
-        ]);
-
-        $this->assertCount(2, $warnings);
-    }
-
     public function test_license_extraction_does_not_overwrite_cedula_number(): void
     {
         $merger = new InscriptionExtractedDataMerger;
@@ -141,6 +129,6 @@ class InscriptionFormMapperTest extends TestCase
 
         $this->assertSame('99999999', $extracted['document_number']);
         $this->assertSame('ANA', $extracted['first_name']);
-        $this->assertSame('O', $extracted['blood_type']);
+        $this->assertArrayNotHasKey('blood_type', $extracted);
     }
 }

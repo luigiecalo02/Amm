@@ -98,8 +98,8 @@ const submit = () => form.post(`/i/${props.token}/datos`);
             </form>
         </section>
 
-        <div class="mt-6">
-            <InscriptionLookupForm :token="token" />
+        <div class="mt-4">
+            <InscriptionLookupForm :token="token" optional />
         </div>
     </PublicLayout>
 </template>

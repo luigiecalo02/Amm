@@ -67,7 +67,7 @@ const statusCopy = computed(() => {
                     Documento: <span class="text-cream">{{ document_number }}</span>
                 </p>
                 <p v-if="can_update" class="mt-3 text-sm text-cream/60">
-                    Con tu número de documento puedes consultar o actualizar tu solicitud mientras esté pendiente.
+                    Con tu número de documento puedes consultar o actualizar tus datos y documentos.
                 </p>
                 <Link v-if="can_update" :href="`/i/${token}/solicitud`" class="btn-primary mt-4 inline-flex">
                     Actualizar datos o documentos

@@ -455,9 +455,6 @@ onBeforeUnmount(() => {
 
         <div v-if="reading" class="rounded-xl border border-ember-400/30 bg-ember-500/10 px-3 py-2 text-sm text-ember-100">
             <p>{{ readingLabel || 'Leyendo el documento…' }} {{ readingProgress ?? 0 }}%</p>
-            <button type="button" class="mt-1 text-xs text-cream/70 underline decoration-white/30" @click="emit('skip')">
-                Subir sin esperar la lectura
-            </button>
         </div>
 
         <button

@@ -2,6 +2,7 @@
 
 namespace App\Services\Inscriptions;
 
+use App\Support\InscriptionDocumentFields;
 use App\Support\InscriptionDocumentSteps;
 
 final class InscriptionExtractedDataMerger
@@ -59,7 +60,16 @@ final class InscriptionExtractedDataMerger
      * @param  array<string, mixed>  $incoming
      * @return array<string, mixed>
      */
-    private function scoped(array $incoming, string $documentType): array
+    public function scoped(array $incoming, string $documentType): array
+    {
+        return InscriptionDocumentFields::only($documentType, $this->renamed($incoming, $documentType));
+    }
+
+    /**
+     * @param  array<string, mixed>  $incoming
+     * @return array<string, mixed>
+     */
+    private function renamed(array $incoming, string $documentType): array
     {
         if ($documentType === 'licencia') {
             if (isset($incoming['document_number']) && empty($incoming['license_document_number'])) {

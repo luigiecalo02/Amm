@@ -70,7 +70,8 @@ class InscriptionExtractionReviewTest extends TestCase
         $this->assertTrue($review['both_sides']);
         $this->assertTrue($review['matches_registered']);
         $this->assertSame('match', collect($review['fields'])->firstWhere('key', 'document_number')['status']);
-        $this->assertSame('O', collect($review['extracted'])->firstWhere('key', 'blood_type')['value']);
+        $this->assertNull(collect($review['extracted'])->firstWhere('key', 'blood_type'));
+        $this->assertSame('LUIGIE', collect($review['extracted'])->firstWhere('key', 'first_name')['value']);
         $this->assertSame('LUIGIE', collect($review['extracted_front'])->firstWhere('key', 'first_name')['value']);
         $this->assertSame('O', collect($review['extracted_back'])->firstWhere('key', 'blood_type')['value']);
     }

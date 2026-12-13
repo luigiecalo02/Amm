@@ -15,7 +15,7 @@ class UpdatePendingInscriptionAction
      */
     public function execute(InscriptionApplication $application, Organization $organization, array $data): Person
     {
-        abort_unless($application->isPendingReview(), 403, 'Solo se puede editar una inscripción pendiente.');
+        abort_unless($application->canApplicantUpdate(), 403, 'Esta inscripción no se puede editar.');
         abort_unless($application->person_id, 404);
 
         $person = $this->people->execute($application->person()->firstOrFail(), $organization, $data);

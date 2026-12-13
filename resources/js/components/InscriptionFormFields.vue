@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, watch } from 'vue';
+import CollapsibleFormSection from '@/components/CollapsibleFormSection.vue';
 import FormField from '@/components/FormField.vue';
 
 const props = defineProps<{
@@ -14,11 +15,41 @@ const props = defineProps<{
 const mark = (key: string) => (props.filled ?? []).includes(key);
 const isPassenger = computed(() => props.role === 'passenger');
 const show = (key: string) => props.step === 'all' || props.step === key;
+const collapsible = computed(() => props.step === 'all' && !props.plain);
 const sectionClass = computed(() => (
     props.plain
         ? 'grid gap-3 md:grid-cols-2'
         : 'panel grid gap-3 p-5 md:grid-cols-2'
 ));
+const text = (value: unknown) => (value == null ? '' : String(value).trim());
+const line = (...parts: unknown[]) => parts.map(text).filter((part) => part !== '').join(' · ');
+const documentLabels: Record<string, string> = {
+    cc: 'Cédula',
+    ti: 'Tarjeta de identidad',
+    ce: 'Cédula de extranjería',
+    passport: 'Pasaporte',
+};
+const summaries = computed(() => {
+    const form = props.form;
+    const name = [form.first_name, form.middle_name, form.last_name, form.second_last_name].map(text).filter(Boolean).join(' ');
+    const pilot = (props.pilots ?? []).find((item) => item.id === form.pilot_person_id);
+    const categories = Array.isArray(form.license_categories)
+        ? form.license_categories.map((item: { category?: string }) => text(item?.category)).filter(Boolean).join(', ')
+        : '';
+
+    return {
+        identity: line(name, documentLabels[text(form.document_type)] ?? '', form.document_number),
+        contact: line(form.phone, form.email, form.city),
+        church: line(form.metadata?.church_name, form.metadata?.church_role),
+        health: line(
+            form.health?.blood_type && form.health?.rh ? `${form.health.blood_type} ${form.health.rh}` : form.health?.blood_type,
+            form.health?.eps,
+        ),
+        pilot: line(pilot?.name, pilot?.document_number),
+        license: line(form.license_document_number, categories, form.license_expiration),
+        vehicle: line(form.motorcycle?.plate, form.motorcycle?.brand, form.motorcycle?.line),
+    };
+});
 
 const addCategory = () => {
     if (!Array.isArray(props.form.license_categories)) {
@@ -38,8 +69,7 @@ watch(
 </script>
 
 <template>
-    <section v-show="show('identity')" :class="sectionClass">
-        <h2 v-if="!plain" class="font-display text-xl md:col-span-2">Identidad</h2>
+    <CollapsibleFormSection v-show="show('identity')" :class="sectionClass" title="Identidad" :summary="summaries.identity" :collapsible="collapsible" :headed="!plain">
         <FormField label="Nombre">
             <input v-model="form.first_name" class="field" :class="{ 'ring-1 ring-ember-400': mark('first_name') }" />
         </FormField>
@@ -66,10 +96,9 @@ watch(
         <FormField label="Expedida en">
             <input v-model="form.document_issued_in" class="field" />
         </FormField>
-    </section>
+    </CollapsibleFormSection>
 
-    <section v-show="show('contact')" :class="sectionClass">
-        <h2 v-if="!plain" class="font-display text-xl md:col-span-2">Contacto y residencia</h2>
+    <CollapsibleFormSection v-show="show('contact')" :class="sectionClass" title="Contacto y residencia" :summary="summaries.contact" :collapsible="collapsible" :headed="!plain">
         <FormField label="Fecha de nacimiento">
             <input v-model="form.birth_date" type="date" class="field" :class="{ 'ring-1 ring-ember-400': mark('birth_date') }" />
         </FormField>
@@ -112,10 +141,9 @@ watch(
         <FormField label="Departamento">
             <input v-model="form.department" class="field" />
         </FormField>
-    </section>
+    </CollapsibleFormSection>
 
-    <section v-show="show('church')" :class="sectionClass">
-        <h2 v-if="!plain" class="font-display text-xl md:col-span-2">Iglesia</h2>
+    <CollapsibleFormSection v-show="show('church')" :class="sectionClass" title="Iglesia" :summary="summaries.church" :collapsible="collapsible" :headed="!plain">
         <FormField label="Iglesia a la que pertenece">
             <input v-model="form.metadata.church_name" class="field" />
         </FormField>
@@ -134,10 +162,9 @@ watch(
         <FormField v-if="form.metadata.baptized" label="Fecha de bautismo">
             <input v-model="form.metadata.baptized_at" type="date" class="field" />
         </FormField>
-    </section>
+    </CollapsibleFormSection>
 
-    <section v-show="show('health')" :class="sectionClass">
-        <h2 v-if="!plain" class="font-display text-xl md:col-span-2">Salud</h2>
+    <CollapsibleFormSection v-show="show('health')" :class="sectionClass" title="Salud" :summary="summaries.health" :collapsible="collapsible" :headed="!plain">
         <FormField label="EPS">
             <input v-model="form.health.eps" class="field" />
         </FormField>
@@ -185,10 +212,9 @@ watch(
         <FormField label="Parentesco">
             <input v-model="form.emergency_contact.relationship" class="field" />
         </FormField>
-    </section>
+    </CollapsibleFormSection>
 
-    <section v-show="show('pilot') && isPassenger" :class="sectionClass">
-        <h2 v-if="!plain" class="font-display text-xl md:col-span-2">Piloto</h2>
+    <CollapsibleFormSection v-show="show('pilot') && isPassenger" :class="sectionClass" title="Piloto" :summary="summaries.pilot" :collapsible="collapsible" :headed="!plain">
         <p v-if="!plain" class="text-sm text-cream/60 md:col-span-2">
             Al completar el formulario debes elegir un piloto ya inscrito en el club.
         </p>
@@ -203,10 +229,9 @@ watch(
         <p v-if="!(pilots ?? []).length" class="text-sm text-amber-200 md:col-span-2">
             Aún no hay pilotos registrados en este club. Pide al club que inscriba primero al piloto.
         </p>
-    </section>
+    </CollapsibleFormSection>
 
-    <section v-show="show('license') && !isPassenger" :class="sectionClass">
-        <h2 v-if="!plain" class="font-display text-xl md:col-span-2">Licencia de conducción</h2>
+    <CollapsibleFormSection v-show="show('license') && !isPassenger" :class="sectionClass" title="Licencia de conducción" :summary="summaries.license" :collapsible="collapsible" :headed="!plain">
         <FormField label="Identificación de la licencia">
             <input v-model="form.license_document_number" class="field" :class="{ 'ring-1 ring-ember-400': mark('license_document_number') }" />
         </FormField>
@@ -225,10 +250,9 @@ watch(
             </div>
             <button type="button" class="btn-ghost" @click="addCategory">Añadir categoría</button>
         </div>
-    </section>
+    </CollapsibleFormSection>
 
-    <section v-show="show('vehicle') && !isPassenger" :class="sectionClass">
-        <h2 v-if="!plain" class="font-display text-xl md:col-span-2">Vehículo</h2>
+    <CollapsibleFormSection v-show="show('vehicle') && !isPassenger" :class="sectionClass" title="Vehículo" :summary="summaries.vehicle" :collapsible="collapsible" :headed="!plain">
         <FormField label="Tipo de vehículo">
             <select v-model="form.motorcycle.vehicle_type" class="field">
                 <option value="motorcycle">Moto</option>
@@ -273,5 +297,5 @@ watch(
         <FormField label="Vence tecnomecánica">
             <input v-model="form.tecnomecanica_expiration" type="date" class="field" :class="{ 'ring-1 ring-ember-400': mark('tecnomecanica_expiration') }" />
         </FormField>
-    </section>
+    </CollapsibleFormSection>
 </template>

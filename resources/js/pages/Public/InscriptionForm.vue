@@ -5,13 +5,14 @@ import InscriptionFormFields from '@/components/InscriptionFormFields.vue';
 import InscriptionWizardNav from '@/components/InscriptionWizardNav.vue';
 import { useForm } from '@inertiajs/vue3';
 import { inscriptionFormDefaults } from '@/lib/inscriptionForm';
+import { inscriptionWarnings } from '@/lib/inscriptionWarnings';
 
 const props = defineProps<{
     club: { name: string; city?: string | null; slug: string };
     token: string;
     form: Record<string, any>;
     filled: string[];
-    warnings?: string[];
+    read_document_number?: string;
     pilots?: { id: string; name: string; document_number?: string | null }[];
     role?: 'driver' | 'passenger';
 }>();
@@ -21,6 +22,7 @@ const form = useForm(inscriptionFormDefaults(props.form, props.role));
 const role = computed(() => props.role ?? form.vehicle_role ?? 'driver');
 const isPassenger = computed(() => role.value === 'passenger');
 const stepMessage = ref('');
+const warnings = computed(() => inscriptionWarnings(form, props.read_document_number, isPassenger.value));
 
 const steps = computed(() => {
     const items = [
@@ -120,7 +122,7 @@ watch(
         <p class="mb-4 text-sm text-cream/60">
             Completa el formato AMM paso a paso. Si subiste documentos, los campos en ámbar vienen de lo que se pudo leer.
         </p>
-        <div v-if="warnings?.length" class="mb-4 space-y-2">
+        <div v-if="warnings.length" class="mb-4 space-y-2">
             <p v-for="warning in warnings" :key="warning" class="rounded-xl border border-amber-400/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-100">
                 {{ warning }}
             </p>

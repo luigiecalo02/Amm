@@ -12,9 +12,7 @@ use Illuminate\Validation\ValidationException;
 
 class ReplaceInscriptionDocumentAction
 {
-    public function __construct(private readonly DocumentService $documents)
-    {
-    }
+    public function __construct(private readonly DocumentService $documents) {}
 
     /**
      * @param  array{type: string, expiration_date?: string|null}  $data
@@ -22,7 +20,43 @@ class ReplaceInscriptionDocumentAction
      */
     public function execute(InscriptionApplication $application, array $data, array $files): Document
     {
-        abort_unless($application->isPendingReview(), 403);
+        $document = $this->documentFor($application, $data);
+
+        $this->documents->replaceFiles($document, $files);
+        $document->forceFill([
+            'expiration_date' => $data['expiration_date'] ?? $document->expiration_date,
+            'status' => DocumentStatus::PendingReview,
+            'verified_at' => null,
+            'verified_by' => null,
+        ])->save();
+
+        return $document;
+    }
+
+    /**
+     * @param  array{type: string, expiration_date?: string|null, side?: string|null}  $data
+     */
+    public function replaceSide(InscriptionApplication $application, array $data, UploadedFile $file): Document
+    {
+        $document = $this->documentFor($application, $data);
+        $side = $data['side'] ?? null;
+        $this->documents->replaceFileOnSide($document, $file, is_string($side) && $side !== '' ? $side : null);
+        $document->forceFill([
+            'expiration_date' => $data['expiration_date'] ?? $document->expiration_date,
+            'status' => DocumentStatus::PendingReview,
+            'verified_at' => null,
+            'verified_by' => null,
+        ])->save();
+
+        return $document;
+    }
+
+    /**
+     * @param  array{type: string, expiration_date?: string|null}  $data
+     */
+    private function documentFor(InscriptionApplication $application, array $data): Document
+    {
+        abort_unless($application->canApplicantUpdate(), 403);
         abort_unless($application->person_id, 404);
 
         $person = $application->person()->with('motorcycles')->firstOrFail();
@@ -40,25 +74,17 @@ class ReplaceInscriptionDocumentAction
             ? $motorcycle->documents()->where('document_type_id', $type->id)->first()
             : $person->documents()->where('document_type_id', $type->id)->first();
 
-        if ($document === null) {
-            $document = Document::query()->create([
-                'document_type_id' => $type->id,
-                'person_id' => $needsMotorcycle ? null : $person->id,
-                'motorcycle_id' => $needsMotorcycle ? $motorcycle?->id : null,
-                'document_number' => $needsMotorcycle ? null : $person->document_number,
-                'expiration_date' => $data['expiration_date'] ?? null,
-                'status' => DocumentStatus::PendingReview,
-            ]);
+        if ($document !== null) {
+            return $document;
         }
 
-        $this->documents->replaceFiles($document, $files);
-        $document->forceFill([
-            'expiration_date' => $data['expiration_date'] ?? $document->expiration_date,
+        return Document::query()->create([
+            'document_type_id' => $type->id,
+            'person_id' => $needsMotorcycle ? null : $person->id,
+            'motorcycle_id' => $needsMotorcycle ? $motorcycle?->id : null,
+            'document_number' => $needsMotorcycle ? null : $person->document_number,
+            'expiration_date' => $data['expiration_date'] ?? null,
             'status' => DocumentStatus::PendingReview,
-            'verified_at' => null,
-            'verified_by' => null,
-        ])->save();
-
-        return $document;
+        ]);
     }
 }

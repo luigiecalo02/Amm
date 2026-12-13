@@ -6,6 +6,7 @@ use App\Models\Organization;
 use App\Models\User;
 use App\Models\UserNotificationPreference;
 use Illuminate\Support\Collection;
+use Illuminate\Validation\ValidationException;
 
 final class UserAlertPreferences
 {
@@ -18,6 +19,13 @@ final class UserAlertPreferences
      */
     public function forUser(User $user, Organization $organization): array
     {
+        if (! $this->ready()) {
+            return [
+                'documents' => true,
+                'birthdays' => true,
+            ];
+        }
+
         $preference = $this->find($user, $organization);
 
         return [
@@ -28,6 +36,12 @@ final class UserAlertPreferences
 
     public function save(User $user, Organization $organization, bool $documents, bool $birthdays): void
     {
+        if (! $this->ready()) {
+            throw ValidationException::withMessages([
+                'documents' => 'No se pudieron guardar tus avisos. Falta actualizar la base de datos.',
+            ]);
+        }
+
         UserNotificationPreference::query()->updateOrCreate(
             [
                 'organization_id' => $organization->id,
@@ -46,7 +60,7 @@ final class UserAlertPreferences
      */
     public function onlyEnabled(Collection $users, Organization $organization, string $channel): Collection
     {
-        if ($users->isEmpty() || ! in_array($channel, [self::DOCUMENTS, self::BIRTHDAYS], true)) {
+        if ($users->isEmpty() || ! in_array($channel, [self::DOCUMENTS, self::BIRTHDAYS], true) || ! $this->ready()) {
             return $users;
         }
 
@@ -59,6 +73,11 @@ final class UserAlertPreferences
         return $users
             ->reject(fn (User $user): bool => $disabled->contains($user->id))
             ->values();
+    }
+
+    private function ready(): bool
+    {
+        return app(EnsureApplicationSchema::class)->hasRequiredTable();
     }
 
     private function find(User $user, Organization $organization): ?UserNotificationPreference

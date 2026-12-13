@@ -2,11 +2,13 @@
 
 namespace App\Http\Controllers;
 
+use App\Actions\ApplyInscriptionReadingAction;
 use App\Actions\KeepInscriptionFieldAction;
 use App\Actions\ReplaceInscriptionDocumentAction;
 use App\Actions\SubmitPublicInscriptionAction;
 use App\Actions\UpdatePendingInscriptionAction;
 use App\Enums\InscriptionApplicationStatus;
+use App\Http\Requests\Inscription\ApplyInscriptionReadingRequest;
 use App\Http\Requests\Inscription\KeepInscriptionFieldRequest;
 use App\Http\Requests\Inscription\LookupInscriptionRequest;
 use App\Http\Requests\Inscription\ReplacePublicInscriptionDocumentRequest;
@@ -27,8 +29,10 @@ use App\Services\Inscriptions\InscriptionExtractedDataMerger;
 use App\Services\Inscriptions\InscriptionExtractionReview;
 use App\Services\Inscriptions\InscriptionFormMapper;
 use App\Services\Inscriptions\InscriptionLinkService;
+use App\Support\InscriptionDocumentFields;
 use App\Support\InscriptionDocumentSteps;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -98,10 +102,11 @@ class PublicInscriptionController extends Controller
                 ->with('success', 'Esta cédula ya tiene una solicitud. Consúltala con el número de documento y el de solicitud.');
         }
 
-        $form = $this->mapper->toForm($application->extracted_data ?? [], [
+        $form = $this->mapper->toForm([], [
             ...($application->form_draft ?? []),
             ...$validated,
         ]);
+        $form['readings_used'] = $this->readingsUsed($application);
         $form['document_type'] = $validated['document_type'];
         $form['document_number'] = $validated['document_number'];
         $form['first_name'] = $validated['first_name'];
@@ -184,10 +189,9 @@ class PublicInscriptionController extends Controller
                 'provider' => 'heuristic',
             ]);
             $extraction = $this->extractions->process($scan, $request->validated('ocr_text'));
-            $stepExtracted = $extraction->extracted_data ?? [];
             $upload['scan_id'] = $scan->id;
             $upload['analyzed'] = true;
-            $upload['extracted'] = $stepExtracted;
+            $upload['extracted'] = $this->extractedMerger->scoped($extraction->extracted_data ?? [], $step['type']);
         }
 
         $uploads[$step['key']] = $upload;
@@ -197,11 +201,16 @@ class PublicInscriptionController extends Controller
         }
 
         $extracted = $this->extractedMerger->rebuild($uploads, $role);
+        $draft = $application->form_draft ?? [];
+        $draft['readings_used'] = array_values(array_diff(
+            is_array($draft['readings_used'] ?? null) ? $draft['readings_used'] : [],
+            [$step['group']],
+        ));
 
         $application->forceFill([
             'uploads' => $uploads,
             'extracted_data' => $extracted,
-            'form_draft' => $this->mapper->toForm($extracted, $application->form_draft ?? []),
+            'form_draft' => $draft,
         ])->save();
 
         $replacing = $previousPath !== null;
@@ -214,10 +223,22 @@ class PublicInscriptionController extends Controller
                         ? 'Reemplazamos la imagen. No se pudo leer texto; inténtalo de nuevo o completa el formulario.'
                         : 'Guardamos la imagen. No se pudo leer texto; puedes seguir y completar el formulario.')
                     : ($replacing
-                        ? 'Volvimos a leer este documento. Revisa el resumen.'
-                        : 'Leímos este documento. Revisa el resumen.'))
+                        ? 'Volvimos a leer este documento. Puedes usar esos datos o seguir con lo que escribiste.'
+                        : 'Leímos este documento. Puedes usar esos datos o seguir con lo que escribiste.'))
                 : ($replacing ? 'Reemplazamos el archivo.' : 'Documento adjunto. Continúa con el siguiente.'))
             ->with('analyzed', $step['analyze'] ? $step['key'] : null);
+    }
+
+    public function applyReading(ApplyInscriptionReadingRequest $request, string $token, ApplyInscriptionReadingAction $apply): RedirectResponse
+    {
+        $inscriptionLink = $this->link($token);
+        $application = $this->links->resolveApplication($inscriptionLink);
+
+        abort_unless($application->canEditForm(), 403);
+
+        $apply->execute($application, $request->validated('step'));
+
+        return back()->with('success', 'Usamos los datos que se leyeron del documento.');
     }
 
     public function keepField(KeepInscriptionFieldRequest $request, string $token, KeepInscriptionFieldAction $keep): RedirectResponse
@@ -254,18 +275,16 @@ class PublicInscriptionController extends Controller
         }
 
         $form = $application->form_draft ?: $this->mapper->toForm($application->extracted_data ?? [], $application->form_draft ?? []);
-        $registered = $this->extractionReview->registeredFrom($form);
         unset($form['registered']);
 
         return Inertia::render('Public/InscriptionForm', [
             'club' => $this->clubPayload($inscriptionLink),
             'token' => $inscriptionLink->token,
             'form' => $form,
-            'filled' => $this->mapper->filledKeys($application->extracted_data ?? []),
-            'warnings' => [
-                ...$this->mapper->warnings($application->extracted_data ?? []),
-                ...$this->extractionReview->registeredWarnings($registered, $application->extracted_data ?? []),
-            ],
+            'filled' => $this->usedReadingKeys($application),
+            'read_document_number' => in_array('cedula', $this->readingsUsed($application), true)
+                ? $this->links->normalizeDocumentNumber((string) ($application->extracted_data['document_number'] ?? ''))
+                : '',
             'pilots' => $this->links->pilots($inscriptionLink->organization),
             'role' => $application->form_draft['vehicle_role'] ?? 'driver',
             'wizard' => 'form',
@@ -297,7 +316,7 @@ class PublicInscriptionController extends Controller
         $role = 'passenger';
         abort_unless(InscriptionDocumentSteps::nextIncomplete($application->uploads ?? [], $role) === null, 422);
 
-        $data = $this->mapper->toForm($application->extracted_data ?? [], $application->form_draft ?? []);
+        $data = $application->form_draft ?? [];
         $data['city'] = $data['city'] ?: $inscriptionLink->organization->city;
         $data['pilot_person_id'] = null;
 
@@ -337,7 +356,7 @@ class PublicInscriptionController extends Controller
             'document_number' => $application?->person?->document_number
                 ?? $application?->form_draft['document_number']
                 ?? null,
-            'can_update' => $application?->isPendingReview() ?? false,
+            'can_update' => $application?->canApplicantUpdate() ?? false,
             'can_continue' => $application?->canEditForm() ?? false,
         ]);
     }
@@ -395,7 +414,13 @@ class PublicInscriptionController extends Controller
             'person.memberships' => fn ($query) => $query->where('organization_id', $inscriptionLink->organization_id),
         ]);
 
-        $canEdit = $application->isPendingReview();
+        $canEdit = $application->canApplicantUpdate();
+        $role = $application->form_draft['vehicle_role']
+            ?? $application->person?->memberships->first()?->vehicle_role
+            ?? 'driver';
+        $uploads = $application->uploads ?? [];
+        $flashedStep = session('analyzed');
+        $personForm = $this->mapper->fromPerson($application->person, $application->form_draft ?? []);
 
         return Inertia::render('Public/InscriptionRequest', [
             'club' => $this->clubPayload($inscriptionLink),
@@ -403,7 +428,16 @@ class PublicInscriptionController extends Controller
             'reference' => $application->reference,
             'status' => $application->status->value,
             'can_edit' => $canEdit,
-            'form' => $this->mapper->fromPerson($application->person, $application->form_draft ?? []),
+            'form' => $personForm,
+            'steps' => InscriptionDocumentSteps::forRole(is_string($role) ? $role : 'driver'),
+            'review' => is_string($flashedStep) && $flashedStep !== ''
+                ? $this->extractionReview->forLastAnalyzed(
+                    $this->extractionReview->registeredFrom($personForm),
+                    $uploads,
+                    $flashedStep,
+                )
+                : null,
+            'readings_used' => $this->readingsUsed($application),
             'documents' => $this->documentsCatalog->forApplication(
                 $application,
                 fn (string $documentId, string $fileId) => route('public.inscription.request.file', [
@@ -413,7 +447,7 @@ class PublicInscriptionController extends Controller
                 ]),
             ),
             'pilots' => $this->links->pilots($inscriptionLink->organization),
-            'role' => $application->form_draft['vehicle_role'] ?? 'driver',
+            'role' => is_string($role) ? $role : 'driver',
         ]);
     }
 
@@ -424,11 +458,13 @@ class PublicInscriptionController extends Controller
     ): RedirectResponse {
         $inscriptionLink = InscriptionLink::query()->where('token', $token)->firstOrFail();
         $application = $this->links->lookedUpApplication($inscriptionLink);
-        abort_unless($application?->isPendingReview(), 403);
+        abort_unless($application?->canApplicantUpdate(), 403);
 
         $update->execute($application, $inscriptionLink->organization, $request->validated());
 
-        return back()->with('success', 'Actualizamos tus datos. Siguen pendientes de verificación.');
+        return back()->with('success', $application->isPendingReview()
+            ? 'Actualizamos tus datos. Siguen pendientes de verificación.'
+            : 'Actualizamos tus datos.');
     }
 
     public function updateRequestDocument(
@@ -438,11 +474,69 @@ class PublicInscriptionController extends Controller
     ): RedirectResponse {
         $inscriptionLink = InscriptionLink::query()->where('token', $token)->firstOrFail();
         $application = $this->links->lookedUpApplication($inscriptionLink);
-        abort_unless($application?->isPendingReview(), 403);
+        abort_unless($application?->canApplicantUpdate(), 403);
 
-        $replace->execute($application, $request->validated(), $request->file('files', []));
+        $validated = $request->validated();
+        $uploaded = $request->file('file');
+        $message = $application->isPendingReview()
+            ? 'Actualizamos el documento. Sigue pendiente de verificación.'
+            : 'Actualizamos el documento.';
 
-        return back()->with('success', 'Actualizamos el documento. Sigue pendiente de verificación.');
+        if ($uploaded instanceof UploadedFile) {
+            $step = InscriptionDocumentSteps::forTypeAndSide($validated['type'], $validated['side'] ?? null);
+            abort_unless($step !== null, 422);
+
+            if ($step['validate'] && $step['type']) {
+                $verdict = $this->documentKinds->validate($uploaded->getRealPath() ?: '', $step['type']);
+
+                if (! $verdict['ok']) {
+                    return back()->withErrors(['file' => $verdict['message']]);
+                }
+            }
+
+            $replace->replaceSide($application, $validated, $uploaded);
+
+            if ($step['analyze'] && $step['type']) {
+                $read = $this->rememberSideReading($application, $step, $uploaded, $validated['ocr_text'] ?? null);
+
+                return back()
+                    ->with('success', $read === []
+                        ? 'Actualizamos el documento. No se pudo leer texto; puedes seguir con lo que escribiste.'
+                        : 'Volvimos a leer este documento. Puedes usar esos datos o seguir con lo que escribiste.')
+                    ->with('analyzed', $step['key']);
+            }
+
+            return back()->with('success', $message);
+        }
+
+        $replace->execute($application, $validated, $request->file('files', []));
+
+        return back()->with('success', $message);
+    }
+
+    public function applyRequestReading(
+        ApplyInscriptionReadingRequest $request,
+        string $token,
+        ApplyInscriptionReadingAction $apply,
+        UpdatePendingInscriptionAction $update,
+    ): RedirectResponse {
+        $inscriptionLink = InscriptionLink::query()->where('token', $token)->firstOrFail();
+        $application = $this->links->lookedUpApplication($inscriptionLink);
+        abort_unless($application?->canApplicantUpdate(), 403);
+
+        $step = InscriptionDocumentSteps::find($request->validated('step'));
+        abort_unless($step !== null && $step['type'] !== null, 422);
+
+        $read = $apply->execute($application, $step['key']);
+        $application->refresh();
+        $form = $this->nullableBlanks(InscriptionDocumentFields::apply(
+            $step['type'],
+            $this->mapper->fromPerson($application->person, $application->form_draft ?? []),
+            $read,
+        ));
+        $update->execute($application, $inscriptionLink->organization, $form);
+
+        return back()->with('success', 'Usamos los datos que se leyeron del documento.');
     }
 
     public function downloadRequestFile(string $token, Document $document, DocumentFile $file): StreamedResponse
@@ -478,6 +572,83 @@ class PublicInscriptionController extends Controller
         return Storage::disk('scans')->response($path, $upload['filename'] ?? $step, [
             'Content-Type' => $upload['mime'] ?? 'image/jpeg',
         ]);
+    }
+
+    /**
+     * @param  array<string, mixed>  $form
+     * @return array<string, mixed>
+     */
+    private function nullableBlanks(array $form): array
+    {
+        foreach (['birth_date', 'email', 'license_expiration', 'soat_expiration', 'tecnomecanica_expiration', 'license_document_number'] as $key) {
+            if (($form[$key] ?? null) === '') {
+                $form[$key] = null;
+            }
+        }
+
+        foreach (['weight_kg', 'height_cm'] as $key) {
+            if (is_array($form['health'] ?? null) && ($form['health'][$key] ?? null) === '') {
+                $form['health'][$key] = null;
+            }
+        }
+
+        if (is_array($form['metadata'] ?? null) && ($form['metadata']['baptized_at'] ?? null) === '') {
+            $form['metadata']['baptized_at'] = null;
+        }
+
+        foreach (['engine_displacement', 'plate', 'year', 'line', 'color', 'owner_name', 'owner_document_number'] as $key) {
+            if (is_array($form['motorcycle'] ?? null) && ($form['motorcycle'][$key] ?? null) === '') {
+                $form['motorcycle'][$key] = null;
+            }
+        }
+
+        return $form;
+    }
+
+    /**
+     * @param  array{key: string, type: string|null, group: string}  $step
+     * @return array<string, mixed>
+     */
+    private function rememberSideReading(InscriptionApplication $application, array $step, UploadedFile $file, ?string $ocrText): array
+    {
+        $path = $file->store('inscriptions/'.$application->id, 'scans');
+        $type = DocumentType::query()->where('slug', $step['type'])->firstOrFail();
+        $scan = DocumentScan::query()->create([
+            'document_type_id' => $type->id,
+            'original_file' => $path,
+            'status' => 'pending',
+            'provider' => 'heuristic',
+        ]);
+        $extraction = $this->extractions->process($scan, $ocrText);
+        $scoped = $this->extractedMerger->scoped($extraction->extracted_data ?? [], $step['type']);
+        $uploads = $application->uploads ?? [];
+        $previousPath = is_string($uploads[$step['key']]['path'] ?? null) ? $uploads[$step['key']]['path'] : null;
+        $uploads[$step['key']] = [
+            'path' => $path,
+            'filename' => $file->getClientOriginalName(),
+            'mime' => $file->getClientMimeType(),
+            'analyzed' => true,
+            'extracted' => $scoped,
+            'kind' => $step['type'],
+            'scan_id' => $scan->id,
+        ];
+
+        if ($previousPath && $previousPath !== $path) {
+            Storage::disk('scans')->delete($previousPath);
+        }
+
+        $draft = $application->form_draft ?? [];
+        $used = is_array($draft['readings_used'] ?? null) ? $draft['readings_used'] : [];
+        $draft['readings_used'] = array_values(array_diff($used, [$step['group']]));
+        $role = is_string($draft['vehicle_role'] ?? null) ? $draft['vehicle_role'] : 'driver';
+
+        $application->forceFill([
+            'uploads' => $uploads,
+            'extracted_data' => $this->extractedMerger->rebuild($uploads, $role),
+            'form_draft' => $draft,
+        ])->save();
+
+        return $scoped;
     }
 
     private function link(string $token): InscriptionLink
@@ -525,11 +696,37 @@ class PublicInscriptionController extends Controller
                 $registered,
                 $uploads,
                 is_string($lastAnalyzedKey) ? $lastAnalyzedKey : null,
-                $application->extracted_data ?? [],
                 is_array($application->form_draft['kept'] ?? null) ? $application->form_draft['kept'] : [],
             ),
+            'readings_used' => $this->readingsUsed($application),
             'wizard' => 'documents',
         ];
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function readingsUsed(InscriptionApplication $application): array
+    {
+        $used = $application->form_draft['readings_used'] ?? [];
+
+        return is_array($used) ? array_values(array_filter($used, 'is_string')) : [];
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function usedReadingKeys(InscriptionApplication $application): array
+    {
+        $used = $this->readingsUsed($application);
+        $filled = $this->mapper->filledKeys($application->extracted_data ?? []);
+        $keys = collect(InscriptionDocumentSteps::all())
+            ->filter(fn (array $step): bool => in_array($step['group'], $used, true))
+            ->flatMap(fn (array $step): array => array_keys(InscriptionDocumentFields::for($step['type'])))
+            ->unique()
+            ->all();
+
+        return array_values(array_intersect($filled, $keys));
     }
 
     private function basicsPage(InscriptionLink $inscriptionLink, InscriptionApplication $application): Response

@@ -6,7 +6,7 @@ import DocumentStepCapture from '@/components/DocumentStepCapture.vue';
 import InscriptionExtractionSummary from '@/components/InscriptionExtractionSummary.vue';
 import InscriptionWizardNav from '@/components/InscriptionWizardNav.vue';
 import type { ExtractionReview } from '@/components/InscriptionExtractionSummary.vue';
-import { Link, router, usePage } from '@inertiajs/vue3';
+import { router, usePage } from '@inertiajs/vue3';
 import type { PageProps } from '@/types';
 import { extractTextFromImage, cancelImageRead, warmupImageReader } from '@/lib/imageOcr';
 
@@ -45,6 +45,7 @@ const props = defineProps<{
     documents_complete: boolean;
     progress: { done: number; total: number };
     review: ExtractionReview | null;
+    readings_used: string[];
 }>();
 
 const page = usePage<PageProps>();
@@ -225,10 +226,15 @@ watch(selectedKey, (key) => {
 watch(anyModalOpen, (open) => lockBody(open));
 
 watch(
-    () => [page.props.flash?.analyzed, props.review] as const,
+    () => [page.props.flash?.analyzed, props.review, page.props.errors] as const,
     ([analyzed, review]) => {
+        const errors = page.props.errors as Record<string, string> | undefined;
+
         if (holdReview.value) {
             holdReview.value = false;
+            if (errors?.document_number) {
+                reviewOpen.value = true;
+            }
             return;
         }
 
@@ -237,15 +243,22 @@ watch(
             return;
         }
 
+        if (errors?.document_number) {
+            reviewOpen.value = true;
+            return;
+        }
+
         reviewOpen.value = Boolean(analyzed || review.both_sides);
     },
     { immediate: true },
 );
 
-const keepField = (payload: { step: string; key: string; source: 'registered' | 'front' | 'back' | 'manual'; value?: string }) => {
+const readingUsed = (review: ExtractionReview | null) => Boolean(review && props.readings_used.includes(review.group));
+
+const acceptReading = (review: ExtractionReview) => {
     holdReview.value = true;
     keeping.value = true;
-    router.post(`/i/${props.token}/documentos/conservar`, payload, {
+    router.post(`/i/${props.token}/documentos/usar-lectura`, { step: review.step }, {
         preserveScroll: true,
         preserveState: true,
         onFinish: () => {
@@ -405,8 +418,8 @@ const submit = async (file: File) => {
         </div>
         <p class="mb-4 text-sm text-cream/60">
             {{ role === 'passenger'
-                ? 'Puedes subir la cédula ahora o pasar al formulario. Si algo salió mal, toca frente o reverso para volver a tomarlo.'
-                : 'Los documentos son opcionales. Si la lectura falla, toca el lado listo y súbelo de nuevo.' }}
+                ? 'Puedes subir la cédula ahora o pasar al formulario. Si subes una foto, la leemos. Usar esos datos es opcional.'
+                : 'Los documentos son opcionales. Si subes uno, lo leemos. Puedes usar esos datos o seguir con lo que escribiste.' }}
         </p>
 
         <div class="mb-5">
@@ -484,8 +497,8 @@ const submit = async (file: File) => {
             @click="reviewOpen = true"
         >
             <span>
-                <span class="block text-xs uppercase tracking-widest text-ember-400">Resumen · {{ review.group_label }}</span>
-                <span class="mt-1 block text-sm text-cream/70">{{ review.headline }}</span>
+                <span class="block text-xs uppercase tracking-widest text-ember-400">Lectura · {{ review.group_label }}</span>
+                <span class="mt-1 block text-sm text-cream/70">{{ readingUsed(review) ? 'Ya usaste los datos leídos.' : 'Puedes usar los datos leídos o seguir con los que escribiste.' }}</span>
             </span>
             <span class="btn-ghost shrink-0">Ver</span>
         </button>
@@ -604,14 +617,23 @@ const submit = async (file: File) => {
                     <p v-if="documentError" class="mb-3 rounded-xl border border-red-400/30 bg-red-500/10 px-3 py-2 text-sm text-red-200">
                         {{ documentError }}
                     </p>
-                    <InscriptionExtractionSummary v-if="infoReview" :review="infoReview" :saving="keeping" @keep="keepField" />
+                    <InscriptionExtractionSummary v-if="infoReview" :review="infoReview" :accepted="readingUsed(infoReview)" />
                     <p v-else class="rounded-xl border border-white/10 bg-black/20 px-4 py-3 text-sm text-cream/60">
                         No hay texto leído en este documento. Puedes cambiar las fotos si quieres volver a intentarlo.
                     </p>
 
                     <div class="mt-5 grid gap-2 sm:grid-cols-2">
                         <button type="button" class="btn-ghost" @click="changeFromInfo">Cambiar documentos</button>
-                        <button type="button" class="btn-primary" @click="closeInfo">Listo</button>
+                        <button
+                            v-if="infoReview?.extracted.length && !readingUsed(infoReview)"
+                            type="button"
+                            class="btn-primary"
+                            :disabled="keeping"
+                            @click="acceptReading(infoReview)"
+                        >
+                            Usar datos leídos
+                        </button>
+                        <button v-else type="button" class="btn-primary" @click="closeInfo">Listo</button>
                     </div>
                 </section>
             </div>
@@ -633,10 +655,20 @@ const submit = async (file: File) => {
                     <p v-if="documentError" class="mb-3 rounded-xl border border-red-400/30 bg-red-500/10 px-3 py-2 text-sm text-red-200">
                         {{ documentError }}
                     </p>
-                    <InscriptionExtractionSummary :review="review" :saving="keeping" @keep="keepField" />
+                    <InscriptionExtractionSummary :review="review" :accepted="readingUsed(review)" />
                     <div class="mt-5 grid gap-2 sm:grid-cols-2">
-                        <Link :href="`/i/${token}/datos`" class="btn-ghost">Corregir datos iniciales</Link>
-                        <button type="button" class="btn-primary" @click="closeReview">Continuar</button>
+                        <button
+                            v-if="review.extracted.length && !readingUsed(review)"
+                            type="button"
+                            class="btn-primary"
+                            :disabled="keeping"
+                            @click="acceptReading(review)"
+                        >
+                            Usar datos leídos
+                        </button>
+                        <button type="button" class="btn-ghost" @click="closeReview">
+                            {{ readingUsed(review) || !review.extracted.length ? 'Continuar' : 'Seguir con lo que escribí' }}
+                        </button>
                     </div>
                 </section>
             </div>

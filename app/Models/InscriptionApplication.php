@@ -81,6 +81,15 @@ class InscriptionApplication extends Model
         return $this->status === InscriptionApplicationStatus::Submitted;
     }
 
+    public function canApplicantUpdate(): bool
+    {
+        return in_array($this->status, [
+            InscriptionApplicationStatus::Submitted,
+            InscriptionApplicationStatus::Verified,
+            InscriptionApplicationStatus::AccessGranted,
+        ], true);
+    }
+
     public function isOpen(): bool
     {
         return in_array($this->status, [

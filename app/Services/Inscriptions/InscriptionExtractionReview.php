@@ -2,6 +2,7 @@
 
 namespace App\Services\Inscriptions;
 
+use App\Support\InscriptionDocumentFields;
 use App\Support\InscriptionDocumentSteps;
 
 final class InscriptionExtractionReview
@@ -12,6 +13,7 @@ final class InscriptionExtractionReview
     private const LABELS = [
         'document_number' => 'Número de documento',
         'document_type' => 'Tipo de documento',
+        'document_issued_in' => 'Expedida en',
         'first_name' => 'Nombre',
         'middle_name' => 'Segundo nombre',
         'last_name' => 'Primer apellido',
@@ -62,7 +64,7 @@ final class InscriptionExtractionReview
      * @param  array<string, mixed>  $kept
      * @return array<string, mixed>|null
      */
-    public function forLastAnalyzed(array $registered, array $uploads, ?string $lastKey, array $merged = [], array $kept = []): ?array
+    public function forLastAnalyzed(array $registered, array $uploads, ?string $lastKey, array $kept = []): ?array
     {
         if ($lastKey === null || empty($uploads[$lastKey]['analyzed'])) {
             return null;
@@ -94,7 +96,7 @@ final class InscriptionExtractionReview
             && ! empty($uploads[$frontKey])
             && ! empty($uploads[$backKey]);
 
-        $combined = $this->combineExtracted($front, $back, $merged);
+        $combined = InscriptionDocumentFields::only($step['type'], $this->combineExtracted($front, $back));
         $fields = $this->identityFields($step['type'], $registered, $front, $back, $hasMate, $kept);
         $matches = $this->matchesRegistered($fields, $bothSides);
         $decided = collect($fields)->contains(fn (array $field): bool => $field['status'] === 'kept');
@@ -113,36 +115,6 @@ final class InscriptionExtractionReview
             'extracted_front' => $this->displayRows($front),
             'extracted_back' => $this->displayRows($back),
         ];
-    }
-
-    /**
-     * @param  array<string, mixed>  $registered
-     * @param  array<string, mixed>  $extracted
-     * @return list<string>
-     */
-    public function registeredWarnings(array $registered, array $extracted): array
-    {
-        $warnings = [];
-        $pairs = [
-            ['document_number', 'document_number', 'el número de documento'],
-            ['first_name', 'first_name', 'los nombres'],
-            ['last_name', 'last_name', 'el primer apellido'],
-            ['document_number', 'license_document_number', 'la identificación de la licencia'],
-            ['document_number', 'owner_document_number', 'la identificación del propietario'],
-        ];
-
-        foreach ($pairs as [$registeredKey, $extractedKey, $label]) {
-            $left = $this->normalize((string) ($registered[$registeredKey] ?? ''), $registeredKey);
-            $right = $this->normalize((string) ($extracted[$extractedKey] ?? ''), $extractedKey);
-
-            if ($left === '' || $right === '' || $left === $right) {
-                continue;
-            }
-
-            $warnings[] = "Lo leído en {$label} no coincide con lo que registraste al inicio.";
-        }
-
-        return array_values(array_unique($warnings));
     }
 
     /**

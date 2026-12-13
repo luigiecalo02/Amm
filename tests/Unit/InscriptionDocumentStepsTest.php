@@ -39,6 +39,8 @@ class InscriptionDocumentStepsTest extends TestCase
         $this->assertTrue($step['camera'] ?? false);
         $this->assertTrue(InscriptionDocumentSteps::find('soat')['camera'] ?? false);
         $this->assertTrue(InscriptionDocumentSteps::find('tecnomecanica')['camera'] ?? false);
+        $this->assertTrue(InscriptionDocumentSteps::find('soat')['analyze'] ?? false);
+        $this->assertTrue(InscriptionDocumentSteps::find('tecnomecanica')['analyze'] ?? false);
     }
 
     public function test_passenger_only_needs_cedula_sides(): void

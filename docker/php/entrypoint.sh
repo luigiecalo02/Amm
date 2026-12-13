@@ -18,6 +18,7 @@ fi
 
 if [ -f artisan ]; then
   php artisan package:discover --ansi || true
+  php artisan migrate --force --no-interaction || true
 fi
 
 chown -R www-data:www-data storage bootstrap/cache || true

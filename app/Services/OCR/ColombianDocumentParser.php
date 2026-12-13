@@ -73,7 +73,27 @@ final class ColombianDocumentParser
             $data['second_last_name'] = $last[1] ?? null;
         }
 
+        $issuedIn = $this->issuedIn($text);
+
+        if ($issuedIn !== null) {
+            $data['document_issued_in'] = $issuedIn;
+        }
+
         return array_filter($data, fn ($value) => $value !== null && $value !== '');
+    }
+
+    private function issuedIn(string $text): ?string
+    {
+        $pattern = '/(?:LUGAR DE EXPEDICI[OÓ]N|EXPEDIDA EN)\s*[:\-]?\s*(?:'.$this->datePattern().'\s*)?'
+            .'([A-ZÁÉÍÓÚÑ][A-ZÁÉÍÓÚÑ ]{2,40}?)(?=\s+(?:REGISTRADOR|FECHA|ESTATURA|G\.?\s*S|SEXO|INDICE|NUIP)|\s*\d|$)/u';
+
+        if (! preg_match($pattern, $text, $match)) {
+            return null;
+        }
+
+        $place = trim(end($match) ?: '');
+
+        return $place !== '' ? $place : null;
     }
 
     /**

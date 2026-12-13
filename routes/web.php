@@ -36,6 +36,7 @@ Route::prefix('/i/{token}')->group(function (): void {
     Route::post('/datos', [PublicInscriptionController::class, 'storeBasics'])->middleware('throttle:inscription-store')->name('public.inscription.basics');
     Route::post('/documentos', [PublicInscriptionController::class, 'upload'])->middleware('throttle:inscription-upload')->name('public.inscription.upload');
     Route::post('/documentos/conservar', [PublicInscriptionController::class, 'keepField'])->middleware('throttle:inscription-store')->name('public.inscription.keep');
+    Route::post('/documentos/usar-lectura', [PublicInscriptionController::class, 'applyReading'])->middleware('throttle:inscription-store')->name('public.inscription.reading');
     Route::get('/documentos/{step}/vista', [PublicInscriptionController::class, 'preview'])->name('public.inscription.preview');
     Route::post('/continuar', [PublicInscriptionController::class, 'continueToForm'])->middleware('throttle:inscription-store')->name('public.inscription.continue');
     Route::post('/enviar', [PublicInscriptionController::class, 'submitQuick'])->middleware('throttle:inscription-store')->name('public.inscription.quick');
@@ -47,6 +48,7 @@ Route::prefix('/i/{token}')->group(function (): void {
     Route::get('/solicitud', [PublicInscriptionController::class, 'request'])->name('public.inscription.request');
     Route::put('/solicitud', [PublicInscriptionController::class, 'updateRequest'])->middleware('throttle:inscription-store')->name('public.inscription.request.update');
     Route::post('/solicitud/documentos', [PublicInscriptionController::class, 'updateRequestDocument'])->middleware('throttle:inscription-upload')->name('public.inscription.request.documents');
+    Route::post('/solicitud/usar-lectura', [PublicInscriptionController::class, 'applyRequestReading'])->middleware('throttle:inscription-store')->name('public.inscription.request.reading');
     Route::get('/solicitud/documentos/{document}/archivos/{file}', [PublicInscriptionController::class, 'downloadRequestFile'])->name('public.inscription.request.file');
 });
 

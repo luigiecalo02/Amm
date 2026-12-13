@@ -14,7 +14,7 @@ class UpdatePublicInscriptionRequest extends UpdatePendingInscriptionRequest
     {
         $application = $this->lookedUpApplication();
 
-        return $application?->isPendingReview() ?? false;
+        return $application?->canApplicantUpdate() ?? false;
     }
 
     protected function personBeingUpdated(): ?Person

@@ -26,6 +26,7 @@ use App\Services\Documents\DocumentValidationService;
 use App\Services\OCR\HeuristicOcrProvider;
 use App\Services\OCR\OcrProviderInterface;
 use App\Services\Permissions\PermissionService;
+use App\Support\EnsureApplicationSchema;
 use App\Support\OrganizationContext;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Database\Eloquent\Relations\Relation;
@@ -48,6 +49,8 @@ class AppServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
+        $this->app->make(EnsureApplicationSchema::class)->applyPending();
+
         Relation::enforceMorphMap([
             'organization' => Organization::class,
             'person' => Person::class,

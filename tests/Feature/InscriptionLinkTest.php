@@ -535,7 +535,10 @@ class InscriptionLinkTest extends TestCase
             'organization_id' => $club->id,
             'status' => InscriptionApplicationStatus::ReadyForForm,
             'extracted_data' => $extracted,
-            'form_draft' => (new InscriptionFormMapper)->toForm($extracted),
+            'form_draft' => [
+                ...(new InscriptionFormMapper)->toForm($extracted),
+                'readings_used' => ['cedula'],
+            ],
             'uploads' => [],
         ]);
 
@@ -798,6 +801,162 @@ class InscriptionLinkTest extends TestCase
                 ->where('review.fields.1.kept_value', 'Ana Maria'));
     }
 
+    public function test_document_reading_does_not_replace_typed_data_until_the_applicant_uses_it(): void
+    {
+        Storage::fake('scans');
+
+        [$club, $director] = $this->clubWithDirector();
+        $link = InscriptionLink::query()->create([
+            'organization_id' => $club->id,
+            'created_by' => $director->id,
+            'token' => 'enlace-lectura-opcional',
+            'name' => 'Prueba',
+            'is_active' => true,
+        ]);
+
+        $this->post("/i/{$link->token}/datos", [
+            'document_type' => 'cc',
+            'document_number' => '1047475332',
+            'first_name' => 'Luigie',
+            'last_name' => 'Calo',
+            'vehicle_role' => 'passenger',
+        ])->assertRedirect("/i/{$link->token}");
+
+        $this->post("/i/{$link->token}/documentos", [
+            'step' => 'cedula_front',
+            'file' => $this->textPdf('frente.pdf', 'CEDULA DE CIUDADANIA NUIP 1047475332 NOMBRES ANA APELLIDOS PEREZ'),
+        ])->assertRedirect("/i/{$link->token}");
+
+        $application = $link->applications()->first();
+        $this->assertSame('ANA', $application?->extracted_data['first_name'] ?? null);
+        $this->assertSame('Luigie', $application?->form_draft['first_name'] ?? null);
+        $this->assertSame([], $application?->form_draft['readings_used'] ?? []);
+
+        $this->post("/i/{$link->token}/continuar")->assertRedirect("/i/{$link->token}/formulario");
+
+        $this->get("/i/{$link->token}/formulario")
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->component('Public/InscriptionForm')
+                ->where('form.first_name', 'Luigie')
+                ->where('form.document_number', '1047475332')
+                ->where('filled', []));
+
+        $this->post("/i/{$link->token}/documentos/usar-lectura", ['step' => 'cedula_front'])->assertRedirect();
+
+        $application = $link->applications()->first();
+        $this->assertSame('ANA', $application?->form_draft['first_name'] ?? null);
+        $this->assertSame(['cedula'], $application?->form_draft['readings_used'] ?? null);
+
+        $this->get("/i/{$link->token}/formulario")
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->where('form.first_name', 'ANA')
+                ->where('form.last_name', 'PEREZ'));
+    }
+
+    public function test_using_a_read_document_that_is_already_registered_is_rejected(): void
+    {
+        Storage::fake('scans');
+
+        [$club, $director] = $this->clubWithDirector();
+        Person::factory()->create([
+            'document_type' => 'cc',
+            'document_number' => '1143354429',
+            'first_name' => 'Luis',
+            'last_name' => 'Castro',
+        ]);
+        $link = InscriptionLink::query()->create([
+            'organization_id' => $club->id,
+            'created_by' => $director->id,
+            'token' => 'enlace-lectura-existente',
+            'name' => 'Prueba',
+            'is_active' => true,
+        ]);
+
+        $this->post("/i/{$link->token}/datos", [
+            'document_type' => 'cc',
+            'document_number' => '900100200',
+            'first_name' => 'Otro',
+            'last_name' => 'Nombre',
+            'vehicle_role' => 'passenger',
+        ])->assertRedirect("/i/{$link->token}");
+
+        $this->post("/i/{$link->token}/documentos", [
+            'step' => 'cedula_front',
+            'file' => $this->textPdf('frente.pdf', 'CEDULA DE CIUDADANIA NUIP 1143354429 NOMBRES LUIS APELLIDOS CASTRO'),
+        ])->assertRedirect("/i/{$link->token}");
+
+        $this->post("/i/{$link->token}/documentos/usar-lectura", ['step' => 'cedula_front'])
+            ->assertSessionHasErrors([
+                'document_number' => InscriptionLinkService::DOCUMENT_ALREADY_REGISTERED,
+            ]);
+
+        $application = $link->applications()->first();
+        $this->assertSame('900100200', $application?->document_number);
+        $this->assertSame('Otro', $application?->form_draft['first_name'] ?? null);
+        $this->assertSame([], $application?->form_draft['readings_used'] ?? []);
+    }
+
+    public function test_each_document_reading_only_fills_its_own_form_section(): void
+    {
+        Storage::fake('scans');
+
+        [$club, $director] = $this->clubWithDirector();
+        $link = InscriptionLink::query()->create([
+            'organization_id' => $club->id,
+            'created_by' => $director->id,
+            'token' => 'enlace-lectura-secciones',
+            'name' => 'Prueba',
+            'is_active' => true,
+        ]);
+
+        $this->post("/i/{$link->token}/datos", [
+            'document_type' => 'cc',
+            'document_number' => '1047475332',
+            'first_name' => 'Luigie',
+            'last_name' => 'Calo',
+            'vehicle_role' => 'driver',
+        ])->assertRedirect("/i/{$link->token}");
+
+        $this->post("/i/{$link->token}/documentos", [
+            'step' => 'cedula_back',
+            'file' => $this->textPdf('reverso.pdf', 'NUIP 1047475332 SEXO M G.S. O+ FECHA Y LUGAR DE EXPEDICION 15-MAR-2008 CARTAGENA REGISTRADOR'),
+        ])->assertRedirect("/i/{$link->token}");
+
+        $this->post("/i/{$link->token}/documentos", [
+            'step' => 'tarjeta_propiedad_front',
+            'file' => $this->textPdf('tarjeta.pdf', 'LICENCIA DE TRANSITO PLACA ABC12D MARCA YAMAHA LINEA NMAX MODELO 2023 COLOR NEGRO PROPIETARIO LUIGIE ANDRES CALO IDENTIFICACION 1047475332 CILINDRAJE 155'),
+        ])->assertRedirect("/i/{$link->token}");
+
+        $this->post("/i/{$link->token}/documentos", [
+            'step' => 'soat',
+            'file' => $this->textPdf('soat.pdf', 'SOAT PLACA XYZ98C VIGENCIA HASTA 20/01/2027'),
+        ])->assertRedirect("/i/{$link->token}");
+
+        $application = $link->applications()->first();
+        $this->assertSame(['soat_expiration' => '2027-01-20'], $application?->uploads['soat']['extracted'] ?? null);
+        $this->assertArrayNotHasKey('blood_type', $application?->extracted_data ?? []);
+
+        $this->post("/i/{$link->token}/documentos/usar-lectura", ['step' => 'soat'])->assertRedirect();
+
+        $application = $link->applications()->first();
+        $this->assertSame('2027-01-20', $application?->form_draft['soat_expiration'] ?? null);
+        $this->assertSame('', $application?->form_draft['motorcycle']['plate'] ?? '');
+        $this->assertSame('', $application?->form_draft['document_issued_in'] ?? '');
+
+        $this->post("/i/{$link->token}/documentos/usar-lectura", ['step' => 'tarjeta_propiedad_front'])->assertRedirect();
+        $this->post("/i/{$link->token}/documentos/usar-lectura", ['step' => 'cedula_back'])->assertRedirect();
+
+        $application = $link->applications()->first();
+        $this->assertSame('ABC12D', $application?->form_draft['motorcycle']['plate'] ?? null);
+        $this->assertSame('YAMAHA', $application?->form_draft['motorcycle']['brand'] ?? null);
+        $this->assertSame('1047475332', $application?->form_draft['motorcycle']['owner_document_number'] ?? null);
+        $this->assertSame('CARTAGENA', $application?->form_draft['document_issued_in'] ?? null);
+        $this->assertSame('', $application?->form_draft['health']['blood_type'] ?? '');
+        $this->assertSame('Luigie', $application?->form_draft['first_name'] ?? null);
+    }
+
     public function test_a_photo_with_client_ocr_text_is_parsed(): void
     {
         Storage::fake('scans');
@@ -934,6 +1093,7 @@ class InscriptionLinkTest extends TestCase
     public function test_an_applicant_can_lookup_and_update_a_pending_request(): void
     {
         Storage::fake('documents');
+        Storage::fake('scans');
 
         [$club, $director] = $this->clubWithDirector();
         $link = InscriptionLink::query()->create([
@@ -1016,6 +1176,26 @@ class InscriptionLinkTest extends TestCase
 
         $this->assertSame(1, $person->documents()->count());
 
+        $this->post("/i/{$link->token}/solicitud/documentos", [
+            'type' => 'cedula',
+            'side' => 'back',
+            'file' => UploadedFile::fake()->image('reverso.jpg'),
+            'ocr_text' => 'CEDULA DE CIUDADANIA NUMERO 1.122.334.455 NOMBRES ANITA APELLIDOS PEREZ',
+        ])->assertRedirect()->assertSessionHas('analyzed', 'cedula_back');
+
+        $document = $person->documents()->first();
+        $this->assertNotNull($document);
+        $this->assertCount(2, $document->files);
+        $this->assertTrue($document->files->contains(fn ($file) => $file->side === 'back'));
+        $this->assertSame('ANITA', $application->fresh()->uploads['cedula_back']['extracted']['first_name'] ?? null);
+
+        $this->post("/i/{$link->token}/solicitud/usar-lectura", [
+            'step' => 'cedula_back',
+        ])->assertRedirect()->assertSessionHas('success', 'Usamos los datos que se leyeron del documento.');
+
+        $this->assertSame('ANITA', $person->fresh()->first_name);
+        $this->assertSame(InscriptionApplicationStatus::Submitted, $application->fresh()->status);
+
         $application->forceFill(['status' => InscriptionApplicationStatus::Verified])->save();
 
         $this->post("/i/{$link->token}/consultar", [
@@ -1024,7 +1204,37 @@ class InscriptionLinkTest extends TestCase
 
         $this->get("/i/{$link->token}/gracias")
             ->assertOk()
-            ->assertInertia(fn ($page) => $page->where('status', 'verified'));
+            ->assertInertia(fn ($page) => $page
+                ->where('status', 'verified')
+                ->where('can_update', true));
+
+        $this->get("/i/{$link->token}/solicitud")
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page->where('can_edit', true));
+
+        $this->put("/i/{$link->token}/solicitud", [
+            'first_name' => 'Ana María',
+            'last_name' => 'Pérez',
+            'document_type' => 'cc',
+            'document_number' => '1122334455',
+            'phone' => '3005556677',
+            'email' => 'ana@amm.test',
+            'city' => 'Cartagena',
+            'vehicle_role' => 'driver',
+        ])->assertRedirect()->assertSessionHas('success', 'Actualizamos tus datos.');
+
+        $this->assertSame('Ana María', $person->fresh()->first_name);
+        $this->assertSame(InscriptionApplicationStatus::Verified, $application->fresh()->status);
+
+        $this->actingAs($director)
+            ->put("/app/{$club->slug}/inscripciones/{$application->id}", [
+                'first_name' => 'Otra',
+                'last_name' => 'Pérez',
+                'document_type' => 'cc',
+                'document_number' => '1122334455',
+                'vehicle_role' => 'driver',
+            ])
+            ->assertForbidden();
 
         $this->from("/i/{$link->token}/gracias")
             ->post("/i/{$link->token}/consultar", [
